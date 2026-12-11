@@ -155,6 +155,66 @@ function outsideRegion(masked: string): string {
   return masked.replace(/<(script|style|template|blade|sao:blade)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, blank);
 }
 
+export interface BareExpansion { text: string; toOriginal(offset: number): number }
+
+const BARE_NAME = /^([ \t]*)@(var|vars|state|states|props|const|let|computed|asset|assets|use|import)(?=[ \t{[])[ \t]*/;
+
+/**
+ * Khai báo không ngoặc của compiler Rust (`@state n: number = 0`, `@props { a: string = 'x' }`, `@const [a, b] = useState(0), c = 1;`)
+ * viết lại thành `@tên(…)`. Chỉ ở đầu dòng, ngoài script/template. `toOriginal` đổi vị trí trong văn bản đã viết lại về nguồn gốc.
+ */
+export function expandBare(source: string): BareExpansion {
+  const outside = outsideRegion(maskComments(source));
+  const edits: Array<{ at: number; end: number; text: string }> = [];
+  const lines = outside.split('\n');
+  const starts: number[] = [];
+  for (let i = 0, p = 0; i < lines.length; p += lines[i].length + 1, i++) { starts.push(p); }
+  const open = (t: string) => { let d = 0; for (const c of t) { if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--; } return d; };
+  for (let i = 0; i < lines.length; i++) {
+    const m = BARE_NAME.exec(lines[i]);
+    if (!m) { continue; }
+    const first = lines[i].slice(m[0].length);
+    if (first.trim() === '' || first.startsWith('(')) { continue; }
+    let body = first, j = i;
+    while (j + 1 < lines.length && (open(body) > 0 || /[,=+\-*/%&|?:<]\s*$/.test(body.replace(/\/\/.*$/, '')))) { j++; body += '\n' + lines[j]; }
+    const tailAt = body.search(/\s*\/\/[^\n]*$/);
+    let core = tailAt >= 0 ? body.slice(0, tailAt) : body;
+    core = core.replace(/;\s*$/, '').trimEnd();
+    const name = m[2] === 'var' ? 'vars' : m[2];
+    const t = core.trim();
+    if (['props', 'states', 'vars', 'var'].includes(m[2]) && t.startsWith('{') && t.endsWith('}') && /[^=!<>]=(?![=>])/.test(t)) {
+      core = t.slice(1, -1).replace(/,\s*$/, '');
+    }
+    const at = starts[i] + m[1].length;
+    const end = starts[j] + lines[j].length;
+    const original = source.slice(starts[i] + m[0].length, end);
+    const tail = tailAt >= 0 ? original.slice(original.search(/\s*\/\/[^\n]*$/)) : '';
+    edits.push({ at, end, text: `@${name}(${core})${tail}` });
+    i = j;
+  }
+  let text = '', last = 0;
+  const map: Array<{ from: number; to: number; at: number; end: number }> = [];
+  for (const e of edits) {
+    text += source.slice(last, e.at);
+    map.push({ from: text.length, to: text.length + e.text.length, at: e.at, end: e.end });
+    text += e.text;
+    last = e.end;
+  }
+  text += source.slice(last);
+  return {
+    text,
+    toOriginal(offset: number): number {
+      let delta = 0;
+      for (const m of map) {
+        if (offset < m.from) { break; }
+        if (offset < m.to) { return Math.min(m.at + (offset - m.from), m.end); }
+        delta = m.to - m.end;
+      }
+      return offset - delta;
+    },
+  };
+}
+
 /** Locate `<script setup>`; returns the body and its offset in `source`. */
 export function setupBlock(source: string): { body: string; offset: number } | undefined {
   const m = /<script\b[^>]*\bsetup\b[^>]*>/i.exec(source);
@@ -255,7 +315,9 @@ export function buildVirtual(source: string): Builder {
   return b;
 }
 
-export function checkSetup(source: string): SetupDiagnostic[] {
+export function checkSetup(original: string): SetupDiagnostic[] {
+  const expanded = expandBare(original);
+  const source = expanded.text;
   const virtual = buildVirtual(source);
   const fileName = '/__setup__.ts';
   const options: ts.CompilerOptions = {
@@ -275,8 +337,9 @@ export function checkSetup(source: string): SetupDiagnostic[] {
   const out: SetupDiagnostic[] = [];
   for (const d of ts.getPreEmitDiagnostics(program)) {
     if (d.category !== ts.DiagnosticCategory.Error || d.file?.fileName !== fileName || d.start === undefined || IGNORED.has(d.code)) { continue; }
-    const start = virtual.toSource(d.start);
-    if (start === undefined) { continue; }
+    const inExpanded = virtual.toSource(d.start);
+    if (inExpanded === undefined) { continue; }
+    const start = expanded.toOriginal(inExpanded);
     out.push({ start, length: d.length || 1, message: ts.flattenDiagnosticMessageText(d.messageText, '\n'), code: d.code });
   }
   return out;
@@ -304,7 +367,7 @@ const TEMPLATE_DECLARATIONS = /^(props|vars|states?|let|const|computed|assets?|u
 export function viewScope(source: string): Set<string> {
   const scope = new Set<string>();
   for (const g of TEMPLATE_GLOBALS) { scope.add(g); scope.add('$' + g); }
-  const file = ts.createSourceFile('/__scope__.ts', buildVirtual(source).text, ts.ScriptTarget.Latest, true);
+  const file = ts.createSourceFile('/__scope__.ts', buildVirtual(expandBare(source).text).text, ts.ScriptTarget.Latest, true);
   const bind = (name: ts.BindingName | ts.Identifier | ts.PropertyName | undefined) => {
     if (!name) { return; }
     if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name) || ts.isStringLiteral(name)) { scope.add(name.text); }

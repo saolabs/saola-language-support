@@ -113,6 +113,9 @@ The extension automatically detects files with the `.sao` extension.
 Type `b:` to access Saola-specific snippets:
 - `b:state` -> `@state(varName = value)`
 - `b:import` -> `@import(__template__ + 'path' as Alias)`
+- `b:use` -> `@use(__component__ + 'path' as Name)` (compiler Rust)
+- `b:importjs` / `b:importtype` -> `@import({ name } from '…')` / `@import(type { T } from '…')` (compiler Rust)
+- `b:viewtype` -> `@viewtype page|layout|component` (gợi ý tùy chọn)
 - `b:foreach` -> `@foreach(items as item) ... @endforeach`
 - `b:middleware` -> `@middleware('requireLogin')`
 - `b:useAuth` / `b:useauth` -> `@useAuth()` with `__auth__` and `set__auth__(value)`

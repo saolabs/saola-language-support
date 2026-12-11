@@ -273,6 +273,22 @@ vòng lặp). `#if` và `#foreach` cùng thẻ cho lỗi biên dịch thay vì �
 
 ## Cấu trúc Template & Component
 
+### Compiler Rust: `@use`, `@import … from`, khai báo không ngoặc
+
+Chỉ áp dụng cho dự án dùng `saola-compiler` (Rust); chuẩn đầy đủ ở `docs/SAO_DECLARATION_STANDARD_2026-12-11.md`.
+
+```saola
+@use(__module__ + 'roster.item' as RosterItem)     {{-- nạp view con (thay @import(path as Name) / @importView) --}}
+@import({ money } from '@web/lib/format')           {{-- import JS/TS; `type { T }` cũng được --}}
+@vars { rows: any[] = [], n: number = 1 }           {{-- bỏ ngoặc ở đầu file, ngoài script --}}
+@state title: string = 'Việc cần làm'
+@const [a, b] = useState(0), c = 1;
+@viewtype page                                      {{-- tùy chọn, chỉ là gợi ý: page | layout | component --}}
+@extends __layout__ + 'app'                         {{-- trong <template>, bỏ ngoặc được --}}
+```
+
+`@var` là bí danh của `@vars`. Dạng có ngoặc vẫn chạy như cũ.
+
 ### `@import` — Import Component
 ```saola
 @import(__template__ + 'card' as Card)

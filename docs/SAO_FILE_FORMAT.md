@@ -543,6 +543,8 @@ Events are attached directly using `@eventName(handler)`. You can call JS method
 
 ### 3.6. Template Architecture & Component Directives
 
+> **Compiler Rust:** nạp view con bằng `@use(path as Name)`, import JS/TS bằng `@import({ a } from '…')`, khai báo ở đầu file được bỏ ngoặc (`@state n: number = 0`, `@vars { … }`), `@extends` trong `<template>` cũng bỏ ngoặc được và `@viewtype page|layout|component` là gợi ý tùy chọn. Xem `docs/SAO_DECLARATION_STANDARD_2026-12-11.md`.
+
 #### `@import` — Import Components
 Load other Saola components to use as custom HTML tags.
 ```saola

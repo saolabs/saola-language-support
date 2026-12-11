@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { SaoFormatter } from './formatters/saoFormatter';
 import { onEnterIndent } from './formatters/templateFormat';
 import { SaoDefinitionProvider } from './navigation';
-import { checkSetup, checkTemplate, CLOSURE_NAMES } from './setupCheck';
+import { checkSetup, checkTemplate, CLOSURE_NAMES, expandBare } from './setupCheck';
 import { doComplete, VSCodeEmmetConfig } from '@vscode/emmet-helper';
 import { TextDocument as LSTextDocument } from 'vscode-languageserver-textdocument';
 
@@ -312,6 +312,8 @@ const BLADE_DIRECTIVES = [
 
   // --- Data & Variables ---
   { label: '@import', detail: 'Import template/component', insertText: '@import(${1:__template__ + \'path\'} as ${2:Name})' },
+  { label: '@use', detail: 'Rust compiler: load a child view (replaces @import(path as Name) / @importView)', insertText: '@use(${1:__component__ + \'path\'} as ${2:Name})' },
+  { label: '@import from', detail: 'Rust compiler: JS/TS import at file top (add `type` for type-only)', insertText: '@import({ ${1:name} } from \'${2:@web/lib/module}\')' },
   { label: '@importView', detail: 'Import a view inside <script setup>', insertText: '@importView(${1:__component__ + \'path\'} as ${2:Name})' },
   { label: '@props', detail: 'Declare component properties', insertText: '@props(${1:title, theme=\'dark\'})' },
   { label: '@vars', detail: 'Declare non-reactive variables', insertText: '@vars(${1:users, posts})' },
@@ -376,7 +378,7 @@ const BLADE_DIRECTIVES = [
   { label: '@view', detail: 'Configure view/component', insertText: '@view(${1::subscribe})' },
   { label: '@wrapper', detail: 'Wrap content in an element', insertText: "@wrapper('${1:div}')\n\t$0\n@endwrapper" },
   { label: '@endwrapper', detail: 'End wrapper block' },
-  { label: '@viewtype', detail: 'Set view type (view, layout, template, component, or html-document)', insertText: "@viewtype('${1:layout}')" },
+  { label: '@viewtype', detail: 'Optional hint, no effect on output: page | layout | component (default: component)', insertText: '@viewtype ${1|page,layout,component|}' },
   { label: '@children', detail: 'Render the children passed to this component' },
   { label: '@pageStart', detail: 'Begin the document shell' },
   { label: '@pageEnd', detail: 'End the document shell' },
@@ -1055,7 +1057,7 @@ function _blankBladeComments(text: string): string {
 function _collectDeclaredVars(text: string): Set<string> {
   const vars = new Set<string>(_IMPLICIT_VARS);
   const { mode } = _detectSaoMode(text);
-  const lines = _blankBladeComments(text).split('\n');
+  const lines = expandBare(_blankBladeComments(text)).text.split('\n');
 
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();

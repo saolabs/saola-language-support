@@ -265,6 +265,26 @@
     "body": "@import(__template__ + '${1:path}' as ${2:Name})",
     "description": "Import component/template"
   },
+  "Use view": {
+    "prefix": "b:use",
+    "body": "@use(__component__ + '${1:path}' as ${2:Name})",
+    "description": "Rust compiler: load a child view"
+  },
+  "Import JS": {
+    "prefix": "b:importjs",
+    "body": "@import({ ${1:name} } from '${2:@web/lib/module}')",
+    "description": "Rust compiler: JS/TS import at file top"
+  },
+  "Import type": {
+    "prefix": "b:importtype",
+    "body": "@import(type { ${1:Type} } from '${2:./types}')",
+    "description": "Rust compiler: type-only import (output becomes TypeScript)"
+  },
+  "View type": {
+    "prefix": "b:viewtype",
+    "body": "@viewtype ${1|page,layout,component|}",
+    "description": "Optional hint: page, layout or component"
+  },
   "Exec": {
     "prefix": "b:exec",
     "body": "@exec(${1:expression})",

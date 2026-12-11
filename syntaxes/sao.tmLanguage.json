@@ -175,7 +175,7 @@
       ]
     },
     "setup-declaration": {
-      "begin": "(?<![A-Za-z0-9_@])(@(?:vars|props|state|states|let|const|computed|asset|assets|useState|importView|middleware))\\s*(\\()",
+      "begin": "(?<![A-Za-z0-9_@])(@(?:vars|var|props|state|states|let|const|computed|asset|assets|useState|importView|use|middleware))\\s*(\\()",
       "beginCaptures": {
         "1": {
           "name": "keyword.blade"

@@ -340,7 +340,43 @@ export function checkSetup(original: string): SetupDiagnostic[] {
     const inExpanded = virtual.toSource(d.start);
     if (inExpanded === undefined) { continue; }
     const start = expanded.toOriginal(inExpanded);
-    out.push({ start, length: d.length || 1, message: ts.flattenDiagnosticMessageText(d.messageText, '\n'), code: d.code });
+    let message = ts.flattenDiagnosticMessageText(d.messageText, '\n');
+    // Khai báo trùng: cùng câu chữ với compiler; tên dành riêng do reservedNames báo, không báo hai lần.
+    const dup = d.code === 2451 || d.code === 2300 ? /'([^']+)'/.exec(message) : null;
+    if (dup) {
+      if (isReserved(dup[1])) { continue; }
+      message = `\`${dup[1]}\` được khai báo nhiều lần; một tên chỉ khai báo ở một nơi`;
+    }
+    out.push({ start, length: d.length || 1, message, code: d.code });
+  }
+  return [...out, ...reservedNames(source, expanded)];
+}
+
+/** Tên compiler giữ cho mã sinh ra (cùng luật với `view/decl_lint.rs`): mọi tên bắt đầu bằng `__` và các hàm khung view. */
+const RESERVED_NAMES = new Set(['App', 'useState', 'updateRealState', 'lockUpdateRealState', 'updateStateByKey', 'undefined']);
+const isReserved = (n: string) => n.startsWith('__') || RESERVED_NAMES.has(n);
+
+function reservedNames(source: string, expanded: BareExpansion): SetupDiagnostic[] {
+  const out: SetupDiagnostic[] = [];
+  const masked = maskComments(source);
+  const ranges = setupLiteralRanges(masked);
+  DECLARATION.lastIndex = 0;
+  for (let m = DECLARATION.exec(masked); m; m = DECLARATION.exec(masked)) {
+    const at = m.index + m[0].indexOf('@');
+    if (ranges.some(r => at >= r.start && at < r.end) || /^(importView|middleware)$/.test(m[1])) { continue; }
+    const open = m.index + m[0].length - 1;
+    const end = closeParen(masked, open);
+    if (end < 0) { break; }
+    let from = open + 1;
+    for (const n of names(masked.slice(open + 1, end - 1))) {
+      const i = masked.indexOf(n, from);
+      if (i < 0) { continue; }
+      from = i + n.length;
+      if (isReserved(n)) {
+        out.push({ start: expanded.toOriginal(i), length: n.length, code: 9001,
+          message: `\`${n}\` là tên dành riêng của compiler (mọi tên bắt đầu bằng \`__\`, và App, useState, updateRealState…); đổi tên khai báo` });
+      }
+    }
   }
   return out;
 }

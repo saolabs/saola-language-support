@@ -1,5 +1,5 @@
-@import(__template__ + 'header' as Header)
-@import(__template__ + 'footer' as Footer)
+@use(__template__ + 'header' as Header)
+@use(__template__ + 'footer' as Footer)
 @import(__template__ + 'post-list')
 @vars(demoList = [])
 @state(status = false)

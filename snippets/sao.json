@@ -1,26 +1,45 @@
 {
+  "Prop": {
+    "prefix": "b:prop",
+    "body": "@prop ${1:title}: ${2:string} = ${3:''}",
+    "description": "Declare a single component property"
+  },
   "Props": {
     "prefix": "b:props",
-    "body": "@props(${1:title, theme='dark'})",
-    "description": "Declare component properties"
+    "body": [
+      "@props {",
+      "    ${1:title}: ${2:string} = ${3:''}",
+      "}"
+    ],
+    "description": "Declare multiple component properties"
+  },
+  "Var": {
+    "prefix": "b:var",
+    "body": "@var ${1:name}: ${2:string} = ${3:''}",
+    "description": "Declare a single view variable"
+  },
+  "Vars": {
+    "prefix": "b:vars",
+    "body": [
+      "@vars {",
+      "    ${1:name}: ${2:string} = ${3:''}",
+      "}"
+    ],
+    "description": "Declare multiple view variables"
   },
   "States": {
     "prefix": "b:states",
     "body": [
-      "@states({",
-      "    ${1:count: 0}",
-      "})"
+      "@states {",
+      "    ${1:count}: ${2:number} = ${3:0}",
+      "}"
     ],
-    "description": "Define reactive state variables (JS Object literal)"
+    "description": "Define multiple reactive state variables"
   },
   "State": {
     "prefix": "b:state",
-    "body": [
-      "@state(",
-      "    ${1:varName = value}",
-      ")"
-    ],
-    "description": "Define reactive state (assignment syntax)"
+    "body": "@state ${1:count}: ${2:number} = ${3:0}",
+    "description": "Define a single reactive state variable"
   },
   "Extends Layout": {
     "prefix": "b:extends",
@@ -263,7 +282,7 @@
   "Import": {
     "prefix": "b:import",
     "body": "@import(__template__ + '${1:path}' as ${2:Name})",
-    "description": "Import component/template"
+    "description": "Legacy form of b:use (import component/template)"
   },
   "Use view": {
     "prefix": "b:use",
@@ -282,8 +301,8 @@
   },
   "View type": {
     "prefix": "b:viewtype",
-    "body": "@viewtype ${1|page,layout,component|}",
-    "description": "Optional hint: page, layout or component"
+    "body": "@viewtype ${1|'page','layout','component',PAGE,LAYOUT,COMPONENT|}",
+    "description": "Optional hint: quoted string ('page' | 'layout' | 'component') or uppercase constant (PAGE | LAYOUT | COMPONENT)"
   },
   "Exec": {
     "prefix": "b:exec",

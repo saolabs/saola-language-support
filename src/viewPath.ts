@@ -44,8 +44,35 @@ export function pickBestCandidate(paths: string[], dirs: string[], aliasDir: str
     for (const dir of dirs.slice(0, dirs.length - run)) {
       if (candidateDirs.includes(dir)) { score += 0.25; }
     }
-    if (aliasDir && candidateDirs.includes(aliasDir)) { score += 0.5; }
+  if (aliasDir && candidateDirs.includes(aliasDir)) { score += 0.5; }
     if (score > bestScore) { bestScore = score; best = path; }
   }
   return best;
+}
+
+export interface ViewImport {
+  alias: string;
+  path: string;
+  name: string;
+}
+
+/**
+ * Collects child view imports from `@use`, `@import`, and `@importView`
+ * (both parenthesized and bare forms), excluding PHP `@use('App\\...')`
+ * and JS `@import(... from '...')`.
+ */
+export function collectViewImports(text: string): ViewImport[] {
+  const re = /^[ \t]*@(use|importView|import)\s*(?:\(\s*(?:(__\w+__)\s*\+\s*)?['"]([^'"]+)['"]\s*(?:as\s+([\w:.-]+))?\s*\)|(?:(__\w+__)\s*\+\s*)?['"]([^'"]+)['"]\s*(?:as\s+([\w:.-]+))?[ \t]*;?[ \t]*(?=$|\r?\n))/gm;
+  const results: ViewImport[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const directive = m[1];
+    const aliasKey = m[2] ?? m[5] ?? '';
+    const viewPath = m[3] ?? m[6];
+    const asName = m[4] ?? m[7];
+    if (directive === 'use' && viewPath.includes('\\') && !asName) { continue; }
+    const name = asName ?? viewPath.split(/[./]/).pop()!;
+    results.push({ alias: ALIAS_DIRS[aliasKey] ?? '', path: viewPath, name });
+  }
+  return results;
 }

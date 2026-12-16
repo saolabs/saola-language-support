@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { SaoFormatter } from './formatters/saoFormatter';
 import { onEnterIndent } from './formatters/templateFormat';
-import { SaoDefinitionProvider } from './navigation';
+import { SaoDefinitionProvider, SaoDocumentLinkProvider } from './navigation';
+import { collectViewImports } from './viewPath';
 import { checkSetup, checkTemplate, CLOSURE_NAMES, expandBare } from './setupCheck';
 import { doComplete, VSCodeEmmetConfig } from '@vscode/emmet-helper';
 import { TextDocument as LSTextDocument } from 'vscode-languageserver-textdocument';
@@ -312,11 +313,13 @@ const BLADE_DIRECTIVES = [
 
   // --- Data & Variables ---
   { label: '@import', detail: 'Import template/component', insertText: '@import(${1:__template__ + \'path\'} as ${2:Name})' },
-  { label: '@use', detail: 'Rust compiler: load a child view (replaces @import(path as Name) / @importView)', insertText: '@use(${1:__component__ + \'path\'} as ${2:Name})' },
-  { label: '@import from', detail: 'Rust compiler: JS/TS import at file top (add `type` for type-only)', insertText: '@import({ ${1:name} } from \'${2:@web/lib/module}\')' },
+  { label: '@use', detail: 'Load a child view (replaces @import(path as Name) / @importView)', insertText: '@use ${1:__component__ + \'path\'} as ${2:Name}' },
+  { label: '@import from', detail: 'JS/TS import at file top (add `type` for type-only)', insertText: '@import { ${1:name} } from \'${2:@app/app/module}\'' },
   { label: '@importView', detail: 'Import a view inside <script setup>', insertText: '@importView(${1:__component__ + \'path\'} as ${2:Name})' },
-  { label: '@props', detail: 'Declare component properties', insertText: '@props(${1:title, theme=\'dark\'})' },
-  { label: '@vars', detail: 'Declare non-reactive variables', insertText: '@vars(${1:users, posts})' },
+  { label: '@prop', detail: 'Declare a single component prop', insertText: '@prop ${1:title}: ${2:string} = ${3:\'\'}' },
+  { label: '@props', detail: 'Declare multiple component props', insertText: '@props {\n\t${1:title}: ${2:string} = ${3:\'\'}\n}' },
+  { label: '@var', detail: 'Declare a single variable', insertText: '@var ${1:name}: ${2:string} = ${3:\'\'}' },
+  { label: '@vars', detail: 'Declare multiple variables', insertText: '@vars {\n\t${1:name}: ${2:string} = ${3:\'\'}\n}' },
   { label: '@let', detail: 'Mutable local; optional name: Type = value', insertText: '@let(${1:varName = value})' },
   { label: '@const', detail: 'Constant; optional name: Type = value', insertText: '@const(${1:NAME = value})' },
   { label: '@computed', detail: 'Lazy computed; optional type; script reads get$name()', insertText: '@computed(${1:fullName} = ${2:first + \' \' + last})' },
@@ -328,8 +331,8 @@ const BLADE_DIRECTIVES = [
   { label: '@useauth', detail: 'Alias of @useAuth()', insertText: '@useauth()' },
 
   // --- Reactive State ---
-  { label: '@states', detail: 'Declare reactive state (JS Object)', insertText: '@states({\n\t${1:count: 0}\n})' },
-  { label: '@state', detail: 'Declare reactive state (assignment)', insertText: '@state(\n\t${1:varName = value}\n)' },
+  { label: '@states', detail: 'Declare multiple reactive states block', insertText: '@states {\n\t${1:count}: ${2:number} = ${3:0}\n}' },
+  { label: '@state', detail: 'Declare a single reactive state', insertText: '@state ${1:count}: ${2:number} = ${3:0}' },
   { label: '@useState', detail: 'Declare reactive state (Legacy)', insertText: '@useState(${1:\$state}, ${2:initialValue})' },
 
   // --- Utility ---
@@ -378,7 +381,7 @@ const BLADE_DIRECTIVES = [
   { label: '@view', detail: 'Configure view/component', insertText: '@view(${1::subscribe})' },
   { label: '@wrapper', detail: 'Wrap content in an element', insertText: "@wrapper('${1:div}')\n\t$0\n@endwrapper" },
   { label: '@endwrapper', detail: 'End wrapper block' },
-  { label: '@viewtype', detail: 'Optional hint, no effect on output: page | layout | component (default: component)', insertText: '@viewtype ${1|page,layout,component|}' },
+  { label: '@viewtype', detail: "Optional view hint: quoted string ('page' | 'layout' | 'component') or uppercase constant (PAGE | LAYOUT | COMPONENT)", insertText: "@viewtype ${1|'page','layout','component',PAGE,LAYOUT,COMPONENT|}" },
   { label: '@children', detail: 'Render the children passed to this component' },
   { label: '@pageStart', detail: 'Begin the document shell' },
   { label: '@pageEnd', detail: 'End the document shell' },
@@ -480,15 +483,7 @@ const SPECIAL_DYNAMIC_TAGS: { label: string; detail: string; insertText: string 
 ];
 
 function _collectImportedComponents(text: string): { name: string; original: string }[] {
-  const re = /@import(?:View)?\s*\(\s*(?:(__\w+__)\s*\+\s*)?['"]([^'"]+)['"]\s*(?:as\s+([\w:.-]+))?\s*\)/g;
-  const components: { name: string; original: string }[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const [, , path, as] = m;
-    const exported = as ?? path.split(/[./]/).pop()!;
-    components.push({ name: exported, original: path });
-  }
-  return components;
+  return collectViewImports(text).map(item => ({ name: item.name, original: item.path }));
 }
 
 /** Collect user functions declared directly in <script setup>.
@@ -1072,8 +1067,8 @@ function _collectDeclaredVars(text: string): Set<string> {
       _addUseStateVars(content, vars);
       continue;
     }
-    if (t.match(/^@vars\((.+)/))   { _addDeclarationVars(_extractDirectiveContent(lines, i), vars, mode); continue; }
-    if (t.match(/^@props\((.+)/))  { _addDeclarationVars(_extractDirectiveContent(lines, i), vars, mode); continue; }
+    if (t.match(/^@vars?\((.+)/))  { _addDeclarationVars(_extractDirectiveContent(lines, i), vars, mode); continue; }
+    if (t.match(/^@props?\((.+)/)) { _addDeclarationVars(_extractDirectiveContent(lines, i), vars, mode); continue; }
     
     // Scoped loop vars
     let m: RegExpMatchArray | null;
@@ -1186,8 +1181,8 @@ function _runAnalysis(document: vscode.TextDocument, collection: vscode.Diagnost
       if (t.startsWith('@useState(')) {
         _addUseStateVars(_extractDirectiveContent(lines, i), scopeStack[0]);
       }
-      if (/^@vars\((.+)/.test(t)) { _addDeclarationVars(_extractDirectiveContent(lines, i), scopeStack[0], mode); }
-      if (/^@props\((.+)/.test(t)) { _addDeclarationVars(_extractDirectiveContent(lines, i), scopeStack[0], mode); }
+      if (/^@vars?\((.+)/.test(t)) { _addDeclarationVars(_extractDirectiveContent(lines, i), scopeStack[0], mode); }
+      if (/^@props?\((.+)/.test(t)) { _addDeclarationVars(_extractDirectiveContent(lines, i), scopeStack[0], mode); }
 
       // @exec assignments
       if (/^@exec\(/i.test(t)) {
@@ -1363,12 +1358,19 @@ export function activate(context: vscode.ExtensionContext) {
     )
   );
 
-  // ── Go to Definition (view paths + component tags) ──────────────────────
+  // ── Go to Definition & Module Links (view paths, @import aliases, tags) ─
   const definitionProvider = new SaoDefinitionProvider();
+  const documentLinkProvider = new SaoDocumentLinkProvider();
   context.subscriptions.push(
     vscode.languages.registerDefinitionProvider('sao', definitionProvider),
     vscode.languages.registerDefinitionProvider('saola', definitionProvider)
   );
+  if (typeof vscode.languages.registerDocumentLinkProvider === 'function') {
+    context.subscriptions.push(
+      vscode.languages.registerDocumentLinkProvider('sao', documentLinkProvider),
+      vscode.languages.registerDocumentLinkProvider('saola', documentLinkProvider)
+    );
+  }
 
   // ── Hover documentation for directives & binding attributes ───────────────
   const hoverProvider: vscode.HoverProvider = {

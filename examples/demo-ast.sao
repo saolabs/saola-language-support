@@ -1,11 +1,11 @@
 @import(__template__ + 'sessions.tasks') {{-- khai báo để sử dụng template sessions.tasks như là thẻ html (<tasks>) --}}
-@import(__template__ + 'sessions.projects' as projects)
+@use(__template__ + 'sessions.projects' as projects)
 @import({
     counter: 'sessions.tasks.count',
     demo: __template__ + 'demo.fetch'
 })
-@import(__layout__ + 'base' as baseLayout)
-@import(__blade_custom_path__ as alert)
+@use(__layout__ + 'base' as baseLayout)
+@use(__blade_custom_path__ as alert)
 @let(name = 'John Doe')
 @let(posts = [
     {title: 'Post 1', content: 'Content of post 1'},

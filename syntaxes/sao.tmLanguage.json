@@ -58,9 +58,54 @@
   "injections": {
     "L:meta.tag -string -comment -meta.embedded.inline.js": {
       "patterns": [{ "include": "#tag-directives" }]
+    },
+    "L:string.quoted.double.html -comment.block.blade, L:string.quoted.single.html -comment.block.blade": {
+      "patterns": [{ "include": "#blade-in-html-string" }]
     }
   },
   "repository": {
+    "blade-in-html-string": {
+      "patterns": [
+        {
+          "comment": "Blade comment {{-- --}}",
+          "begin": "{{--",
+          "beginCaptures": { "0": { "name": "comment.block.blade punctuation.definition.comment.blade" } },
+          "end": "--}}",
+          "endCaptures": { "0": { "name": "comment.block.blade punctuation.definition.comment.blade" } },
+          "name": "comment.block.blade"
+        },
+        {
+          "comment": "Blade echo {{{ expr }}}",
+          "begin": "(?<!@){{{(?!--)",
+          "beginCaptures": { "0": { "name": "support.function.construct.begin.blade" } },
+          "end": "}}}",
+          "endCaptures": { "0": { "name": "support.function.construct.end.blade" } },
+          "contentName": "meta.embedded.inline.js",
+          "name": "meta.function.echo.blade",
+          "patterns": [{ "include": "#js-expr" }]
+        },
+        {
+          "comment": "Blade unescaped echo {!! expr !!}",
+          "begin": "(?<!@){!!",
+          "beginCaptures": { "0": { "name": "support.function.construct.begin.blade" } },
+          "end": "!!}",
+          "endCaptures": { "0": { "name": "support.function.construct.end.blade" } },
+          "contentName": "meta.embedded.inline.js",
+          "name": "meta.function.echo.blade",
+          "patterns": [{ "include": "#js-expr" }]
+        },
+        {
+          "comment": "Blade echo {{ expr }}",
+          "begin": "(?<![@{]){{(?![{!-]|--)",
+          "beginCaptures": { "0": { "name": "support.function.construct.begin.blade" } },
+          "end": "}}",
+          "endCaptures": { "0": { "name": "support.function.construct.end.blade" } },
+          "contentName": "meta.embedded.inline.js",
+          "name": "meta.function.echo.blade",
+          "patterns": [{ "include": "#js-expr" }]
+        }
+      ]
+    },
     "tag-directives": {
       "patterns": [
         {
@@ -174,8 +219,177 @@
         }
       ]
     },
+    "nested-braces": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.block.begin.ts" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.ts" }
+      },
+      "patterns": [
+        { "include": "#nested-braces" },
+        { "include": "#bare-typed-decl-inner" }
+      ]
+    },
+    "bare-typed-decl-inner": {
+      "patterns": [
+        { "include": "#nested-braces" },
+        {
+          "match": "(?<!\\.)\\b(?:string|number|boolean|any|unknown|never|void|object|symbol|bigint)\\b(?!\\s*:)",
+          "name": "support.type.primitive.ts"
+        },
+        {
+          "match": "\\b(as)\\s+([A-Za-z_$][A-Za-z0-9_$]*)",
+          "captures": {
+            "1": { "name": "keyword.control.as.ts" },
+            "2": { "name": "entity.name.type.ts" }
+          }
+        },
+        { "include": "#js-expr" }
+      ]
+    },
+    "bare-viewtype": {
+      "patterns": [
+        {
+          "match": "^([ \\t]*)(@(?:viewtype|viewType))\\s*(\\()\\s*(?:('(?:[^'\\\\]|\\\\.)*')|(\"(?:[^\"\\\\]|\\\\.)*\")|(PAGE|LAYOUT|COMPONENT|VIEW|TEMPLATE))\\s*(\\))",
+          "captures": {
+            "2": { "name": "keyword.blade" },
+            "3": { "name": "punctuation.definition.parameters.begin.blade" },
+            "4": { "name": "string.quoted.single.js" },
+            "5": { "name": "string.quoted.double.js" },
+            "6": { "name": "constant.language.saola entity.name.type.ts" },
+            "7": { "name": "punctuation.definition.parameters.end.blade" }
+          }
+        },
+        {
+          "match": "^([ \\t]*)(@(?:viewtype|viewType))[ \\t]+(?:('(?:[^'\\\\]|\\\\.)*')|(\"(?:[^\"\\\\]|\\\\.)*\")|((?:PAGE|LAYOUT|COMPONENT|VIEW|TEMPLATE)\\b))",
+          "captures": {
+            "2": { "name": "keyword.blade" },
+            "3": { "name": "string.quoted.single.js" },
+            "4": { "name": "string.quoted.double.js" },
+            "5": { "name": "constant.language.saola entity.name.type.ts" }
+          }
+        }
+      ]
+    },
+    "ts-import-clause": {
+      "patterns": [
+        {
+          "begin": "'",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.ts" } },
+          "end": "'",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.ts" } },
+          "name": "string.quoted.single.ts",
+          "patterns": [
+            { "match": "\\\\.", "name": "constant.character.escape.ts" }
+          ]
+        },
+        {
+          "begin": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.ts" } },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.ts" } },
+          "name": "string.quoted.double.ts",
+          "patterns": [
+            { "match": "\\\\.", "name": "constant.character.escape.ts" }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.definition.block.ts" } },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.definition.block.ts" } },
+          "name": "meta.block.ts",
+          "patterns": [
+            { "match": "\\btype\\b", "name": "keyword.control.import.ts" },
+            { "match": "\\bas\\b", "name": "keyword.control.as.ts" },
+            { "match": ",", "name": "punctuation.separator.comma.ts" },
+            { "match": "[A-Za-z_$][A-Za-z0-9_$]*", "name": "variable.other.readwrite.alias.ts" }
+          ]
+        },
+        { "match": "\\btype\\b", "name": "keyword.control.import.ts" },
+        { "match": "\\bfrom\\b", "name": "keyword.control.from.ts" },
+        { "match": "\\bas\\b", "name": "keyword.control.as.ts" },
+        { "match": "\\bdefault\\b", "name": "keyword.control.default.ts" },
+        { "match": "\\*", "name": "constant.language.import-export-all.ts" },
+        { "match": ",", "name": "punctuation.separator.comma.ts" },
+        { "match": "[A-Za-z_$][A-Za-z0-9_$]*", "name": "variable.other.readwrite.alias.ts" },
+        { "include": "#js-expr" }
+      ]
+    },
+    "bare-import": {
+      "begin": "^([ \\t]*)(@import)(?=[ \\t])(?![ \\t]*\\()(?=(?:[^\\n]*\\bfrom\\s+['\"]|[ \\t]*['\"]))",
+      "beginCaptures": {
+        "2": { "name": "keyword.control.import.ts" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#ts-import-clause" }
+      ]
+    },
+    "paren-import": {
+      "begin": "^([ \\t]*)(@import)\\s*(\\()(?=(?:[^)\\n]*\\bfrom\\s+['\"]|\\s*['\"][./@~][^'\"\\n]*['\"]\\s*\\)))",
+      "beginCaptures": {
+        "2": { "name": "keyword.control.import.ts" },
+        "3": { "name": "punctuation.definition.arguments.begin.blade" }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.arguments.end.blade" }
+      },
+      "patterns": [
+        { "include": "#ts-import-clause" }
+      ]
+    },
+    "bare-use": {
+      "begin": "^([ \\t]*)(@use)(?=[ \\t])(?![ \\t]*\\()",
+      "beginCaptures": {
+        "2": { "name": "keyword.blade" }
+      },
+      "end": "$",
+      "patterns": [
+        { "match": "\\bas\\b", "name": "keyword.control.as.ts" },
+        { "include": "#js-expr" }
+      ]
+    },
+    "bare-extends": {
+      "begin": "^([ \\t]*)(@extends)(?=[ \\t])(?![ \\t]*\\()",
+      "beginCaptures": {
+        "2": { "name": "keyword.blade" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#js-expr" }
+      ]
+    },
+    "bare-block-declaration": {
+      "begin": "^([ \\t]*)(@(?:vars|states|props|assets))(?=[ \\t]*\\{)[ \\t]*(\\{)",
+      "beginCaptures": {
+        "2": { "name": "keyword.blade" },
+        "3": { "name": "punctuation.section.block.begin.ts" }
+      },
+      "end": "(\\})",
+      "endCaptures": {
+        "1": { "name": "punctuation.section.block.end.ts" }
+      },
+      "patterns": [
+        { "include": "#bare-typed-decl-inner" }
+      ]
+    },
+    "bare-line-declaration": {
+      "begin": "^([ \\t]*)(@(?:var|vars|prop|props|state|states|const|let|computed|asset|assets))(?=[ \\t])(?![ \\t]*(?:\\(|\\{))",
+      "beginCaptures": {
+        "2": { "name": "keyword.blade" }
+      },
+      "end": "$",
+      "patterns": [
+        { "include": "#bare-typed-decl-inner" }
+      ]
+    },
     "setup-declaration": {
-      "begin": "(?<![A-Za-z0-9_@])(@(?:vars|var|props|state|states|let|const|computed|asset|assets|useState|importView|use|middleware))\\s*(\\()",
+      "begin": "(?<![A-Za-z0-9_@])(@(?:vars|var|props|prop|state|states|let|const|computed|asset|assets|useState|importView|use|middleware))\\s*(\\()",
       "beginCaptures": {
         "1": {
           "name": "keyword.blade"
@@ -222,6 +436,7 @@
     "blade": {
       "patterns": [
         { "include": "#raw-template" },
+        { "include": "#bare-viewtype" },
         {
           "comment": "Blade comment {{-- --}}",
           "begin": "{{--",
@@ -366,6 +581,7 @@
             }
           ]
         },
+        { "include": "#paren-import" },
         {
           "comment": "Blade/Saola directive with parenthesized arguments (standard, system @key, and custom/unregistered directives)",
           "begin": "(?<![A-Za-z0-9_@])(@[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.[a-zA-Z0-9_-]+)*)\\s*(\\()",
@@ -393,6 +609,11 @@
             }
           ]
         },
+        { "include": "#bare-import" },
+        { "include": "#bare-use" },
+        { "include": "#bare-extends" },
+        { "include": "#bare-block-declaration" },
+        { "include": "#bare-line-declaration" },
         {
           "comment": "All Blade/Saola directives without args (standard, system, @end..., and custom/unregistered directives)",
           "match": "(?<![A-Za-z0-9_@])(@[a-zA-Z_][a-zA-Z0-9_-]*(?:\\.[a-zA-Z0-9_-]+)*)\\b",
@@ -407,6 +628,18 @@
     },
     "js-expr": {
       "patterns": [
+        {
+          "match": "'(?:[^'\\\\]|\\\\.)*'",
+          "name": "string.quoted.single.js"
+        },
+        {
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
+          "name": "string.quoted.double.js"
+        },
+        {
+          "match": "`(?:[^`\\\\]|\\\\.)*`",
+          "name": "string.quoted.template.js"
+        },
         {
           "match": "\\b(?:string|number|boolean|bigint|symbol|object|unknown|any|never|void|undefined|null)\\b",
           "name": "support.type.primitive.ts"
@@ -470,18 +703,6 @@
         {
           "match": "(===|!==|==|!=|<=|>=|&&|\\|\\||\\+\\=|-\\=|\\*\\=|/\\=|%\\=|\\+|-|\\*|/|%|\\?|:|\\=|<|>|!)",
           "name": "keyword.operator.js"
-        },
-        {
-          "match": "'(?:[^'\\\\]|\\\\.)*'",
-          "name": "string.quoted.single.js"
-        },
-        {
-          "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
-          "name": "string.quoted.double.js"
-        },
-        {
-          "match": "`(?:[^`\\\\]|\\\\.)*`",
-          "name": "string.quoted.template.js"
         },
         {
           "match": "\\b\\d+\\.?\\d*\\b",

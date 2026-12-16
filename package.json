@@ -2,7 +2,7 @@
   "name": "saola-language-support",
   "displayName": "Saola for VS Code",
   "description": "Language support for Saola .sao templates: syntax highlighting, completion, diagnostics, navigation, and document/selection formatting.",
-  "version": "1.2.2",
+  "version": "1.2.9",
   "publisher": "saolabs",
   "author": {
     "name": "SaolaLabs",
@@ -221,7 +221,7 @@
     "update": "npm run publish && ./update_extension.sh",
     "lint": "eslint src --ext ts",
     "format": "prettier --write \"src/**/*.ts\"",
-    "test": "npm run build && node test_format.js && node test_viewpath.js && node test_comment_blind.js && node test_typed_declarations.js && node test_bare_declarations.js && node test_decl_lint.js && node test_setup_check.js && node test_template_check.js && node test_setup_declarations.js && node test_highlighting.js && node test_tag_directive_sets.js"
+    "test": "npm run build && node test_format.js && node test_viewpath.js && node test_module_navigation.js && node test_comment_blind.js && node test_typed_declarations.js && node test_bare_declarations.js && node test_decl_lint.js && node test_setup_check.js && node test_template_check.js && node test_setup_declarations.js && node test_highlighting.js && node test_tag_directive_sets.js"
   },
   "dependencies": {
     "@vscode/emmet-helper": "^2.11.0",

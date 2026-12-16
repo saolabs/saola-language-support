@@ -42,3 +42,23 @@ const examples = sao('const example = `demo\n@useAuth()\n@middleware("example")\
 assert.ok(msgs(examples).includes('2304:__auth__'), 'literal @useAuth cannot introduce a real binding');
 const metadataTypo = sao('@middleware("requireLogin")\n@useAuth\nfunction f(){return unknownName}');
 assert.ok(msgs(metadataTypo).includes('2304:unknownName'), 'diagnostic offsets survive metadata masking');
+
+// Modern top-level declarations: @var, @prop, @states {}, @import, @use, strict @viewtype
+const modernDoc = `@viewtype 'page'
+@import type { Row } from '@sao/models'
+@use __component__ + 'nav' as Nav
+@prop title: string = ''
+@var routeData: Row = {}
+@states {
+  busy: boolean = false,
+  count: number = 0
+}
+<script setup lang="ts">
+  function run(): void { setBusy(true); setCount(1); const x: string = title; const r: Row = routeData; }
+</script>
+<template><Nav /><p>{{ title }} {{ count }}</p></template>
+`;
+assert.deepEqual(msgs(modernDoc), [], 'modern top-level bare declarations pass type check');
+assert.deepEqual(msgs("@viewtype PAGE\n<template><p/></template>"), [], 'uppercase @viewtype constant allowed');
+assert.deepEqual(msgs("@viewtype('layout')\n<template><p/></template>"), [], 'quoted @viewtype(...) allowed');
+assert.deepEqual(msgs("@viewtype page\n<template><p/></template>"), ["9002:@viewtype page"], 'unquoted lowercase @viewtype flagged');

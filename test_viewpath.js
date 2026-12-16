@@ -1,6 +1,6 @@
 // Self-check for view path resolution: node test_viewpath.js  (run `npm run compile` first)
 const assert = require('assert');
-const { splitViewPath, pickBestCandidate } = require('./out/viewPath');
+const { splitViewPath, pickBestCandidate, collectViewImports } = require('./out/viewPath');
 
 const files = [
   '/app/resources/saola/web/views/layouts/base.sao',
@@ -40,5 +40,23 @@ assert.strictEqual(
 
 // Nothing matches → still returns a candidate rather than nothing
 assert.strictEqual(pickBestCandidate([], ['a'], ''), undefined);
+
+// collectViewImports supports @use, @import, @importView (paren and bare), while skipping PHP @use and JS @import from
+const imported = collectViewImports(`
+@use(__module__ + 'roster.item' as RosterItem)
+@use __base__ + 'test-demo' as TestDemo
+@use(__component__ + 'badge')
+@use('App\\\\Models\\\\User')
+@import({ money } from '@web/lib/format')
+@import(__template__ + 'cards.hero' as HeroCard)
+@importView(__component__ + 'old-pill' as OldPill)
+`);
+assert.deepStrictEqual(imported, [
+  { alias: 'modules', path: 'roster.item', name: 'RosterItem' },
+  { alias: '', path: 'test-demo', name: 'TestDemo' },
+  { alias: 'components', path: 'badge', name: 'badge' },
+  { alias: 'templates', path: 'cards.hero', name: 'HeroCard' },
+  { alias: 'components', path: 'old-pill', name: 'OldPill' },
+]);
 
 console.log('viewPath OK');

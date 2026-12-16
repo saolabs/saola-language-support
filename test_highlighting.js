@@ -190,16 +190,27 @@ async function main() {
             if (scopeName === 'text.html.derivative') {
                 return {
                     scopeName,
-                    patterns: [{
-                        begin: '<[a-zA-Z_:][\\w:.-]*',
-                        end: '/?>',
-                        name: 'meta.tag.other.html',
-                        patterns: [
-                            { begin: '"', end: '"', name: 'string.quoted.double.html' },
-                            { begin: "'", end: "'", name: 'string.quoted.single.html' },
-                            { match: '[#a-zA-Z_][\\w:-]*', name: 'entity.other.attribute-name.html' },
-                        ],
-                    }],
+                    patterns: [
+                        {
+                            begin: '<[a-zA-Z_:][\\w:.-]*',
+                            end: '/?>',
+                            name: 'meta.tag.other.html',
+                            patterns: [
+                                { begin: '"', end: '"', name: 'string.quoted.double.html' },
+                                { begin: "'", end: "'", name: 'string.quoted.single.html' },
+                                { match: '[#a-zA-Z_][\\w:-]*', name: 'entity.other.attribute-name.html' },
+                            ],
+                        },
+                    ],
+                };
+            }
+            if (scopeName === 'source.ts') {
+                return {
+                    scopeName,
+                    patterns: [
+                        { begin: "'", end: "'", name: 'string.quoted.single.ts' },
+                        { begin: '"', end: '"', name: 'string.quoted.double.ts' },
+                    ],
                 };
             }
             return null;
@@ -266,6 +277,95 @@ async function main() {
     assert.ok(injectedScopes(`#if='__auth__'>`, '__auth__', openTag).includes('variable.other.readwrite.ts'));
 
     console.log('highlighting: tag directives (#if/#switch/#foreach/…) scoped, plain # left alone');
+
+    // Bare modern declarations (singular @var/@prop/@state, plural blocks, @import, @use, strict @viewtype).
+    const bareScopeAt = (lines, needle) => {
+        let stack = textmate.INITIAL;
+        for (let i = 0; i < lines.length; i++) {
+            const res = grammar.tokenizeLine(lines[i], stack);
+            stack = res.ruleStack;
+            if (i === lines.length - 1) {
+                const idx = lines[i].indexOf(needle);
+                assert.notEqual(idx, -1, `${needle} in ${lines[i]}`);
+                const tok = res.tokens.find(t => t.startIndex <= idx && t.endIndex > idx);
+                assert.ok(tok, needle);
+                return tok.scopes;
+            }
+        }
+        return [];
+    };
+
+    assert.ok(bareScopeAt(["@viewtype 'page'"], '@viewtype').includes('keyword.blade'));
+    assert.ok(bareScopeAt(["@viewtype 'page'"], "'page'").includes('string.quoted.single.js'));
+    assert.ok(bareScopeAt(['@viewtype("layout")'], '"layout"').includes('string.quoted.double.js'));
+    assert.ok(bareScopeAt(['@viewtype PAGE'], 'PAGE').includes('constant.language.saola'));
+    assert.ok(!bareScopeAt(['@viewtype page'], 'page').includes('constant.language.saola'));
+
+    assert.ok(bareScopeAt(["@import type { Row } from '@sao/models'"], '@import').includes('keyword.control.import.ts'));
+    assert.ok(bareScopeAt(["@import type { Row } from '@sao/models'"], 'type').includes('keyword.control.import.ts'));
+    assert.ok(bareScopeAt(["@import type { Row } from '@sao/models'"], 'Row').includes('variable.other.readwrite.alias.ts'));
+    assert.ok(bareScopeAt(["@import type { Row } from '@sao/models'"], 'from').includes('keyword.control.from.ts'));
+
+    assert.ok(bareScopeAt(["@use __component__ + 'nav' as Nav"], '@use').includes('keyword.blade'));
+    assert.ok(bareScopeAt(["@use __component__ + 'nav' as Nav"], 'as').includes('keyword.control.as.ts'));
+    assert.ok(bareScopeAt(["@use __component__ + 'nav' as Nav"], 'Nav').includes('entity.name.type.ts'));
+
+    assert.ok(bareScopeAt(['@var routeData: Row = {}'], '@var').includes('keyword.blade'));
+    assert.ok(bareScopeAt(['@var routeData: Row = {}'], 'Row').includes('entity.name.type.ts'));
+    assert.ok(bareScopeAt(['@prop title: string = ""'], '@prop').includes('keyword.blade'));
+    assert.ok(bareScopeAt(['@prop title: string = ""'], 'string').includes('support.type.primitive.ts'));
+    assert.ok(bareScopeAt(['@state count: number = 0'], '@state').includes('keyword.blade'));
+    assert.ok(bareScopeAt(['@state count: number = 0'], 'number').includes('support.type.primitive.ts'));
+
+    const stateBlock = [
+        '@states {',
+        "    user: Row = (routeData['user'] ?? {}),",
+        '    busy: boolean = false,',
+        '}',
+    ];
+    assert.ok(bareScopeAt(stateBlock.slice(0, 2), 'Row').includes('entity.name.type.ts'));
+    assert.ok(bareScopeAt(stateBlock.slice(0, 3), 'boolean').includes('support.type.primitive.ts'));
+    assert.ok(bareScopeAt([...stateBlock, '<template>'], 'template').includes('entity.name.tag.html'));
+
+    console.log('highlighting: bare @var/@prop/@state, blocks, @import, @use, and strict @viewtype passed');
+
+    // @import ... from '...' matches TypeScript (source.ts) scopes uniformly,
+    // and @app inside TypeScript / HTML attribute strings must NOT highlight as keyword.blade.
+    const apiImportLine = "@import { api, apiRoot, failure } from '@app/app/api'";
+    assert.ok(bareScopeAt([apiImportLine], '@import').includes('keyword.control.import.ts'));
+    assert.ok(bareScopeAt([apiImportLine], 'api').includes('variable.other.readwrite.alias.ts'));
+    assert.ok(bareScopeAt([apiImportLine], 'failure').includes('variable.other.readwrite.alias.ts'));
+    assert.ok(bareScopeAt([apiImportLine], 'from').includes('keyword.control.from.ts'));
+    assert.ok(!bareScopeAt([apiImportLine], '@app').includes('keyword.blade'));
+    assert.ok(!bareScopeAt([apiImportLine], '@app').includes('entity.name.type.ts'));
+    assert.ok(bareScopeAt([apiImportLine], '@app').includes('string.quoted.single.ts'));
+    assert.ok(bareScopeAt([apiImportLine], '/app/api').includes('string.quoted.single.ts'));
+
+    assert.ok(bareScopeAt(["@import({ api } from '@app/app/api')"], '@import').includes('keyword.control.import.ts'));
+    assert.ok(bareScopeAt(["@import({ api } from '@app/app/api')"], '@app').includes('string.quoted.single.ts'));
+    assert.ok(bareScopeAt(["@import('web.card' as Card)"], '@import').includes('keyword.blade'));
+
+    const tsLine = "<script setup lang=\"ts\">import { api } from '@app/app/api';</script>";
+    assert.ok(!injectedScopes(tsLine, '@app').includes('keyword.blade'), '@app inside <script setup> string must not be keyword.blade');
+    assert.ok(injectedScopes(tsLine, '@app').includes('string.quoted.single.ts'));
+
+    const mailLink = '<a href="mailto:user@app.com">mail</a>';
+    assert.ok(!injectedScopes(mailLink, '@app').includes('keyword.blade'), '@app inside HTML string must not be keyword.blade');
+
+    const clsAttr = '<div class="box {{ cls }}">x</div>';
+    assert.ok(injectedScopes(clsAttr, 'cls').includes('variable.other.readwrite.ts'));
+
+    // Bare @extends and system __*__ variables inside templates / @use / @extends
+    const extendsInsideTemplate = ['<template>', "@extends __layout__ + 'auth'", '</template>'];
+    assert.ok(bareScopeAt(extendsInsideTemplate.slice(0, 2), '@extends').includes('keyword.blade'));
+    assert.ok(bareScopeAt(extendsInsideTemplate.slice(0, 2), '__layout__').includes('variable.other.readwrite.ts'));
+    assert.ok(!bareScopeAt(extendsInsideTemplate.slice(0, 2), '__layout__').includes('variable.language.saola'));
+    assert.ok(bareScopeAt(extendsInsideTemplate.slice(0, 2), '+').includes('keyword.operator.js'));
+    assert.ok(bareScopeAt(extendsInsideTemplate.slice(0, 2), "'auth'").includes('string.quoted.single.js'));
+    assert.ok(bareScopeAt(["@use __component__ + 'nav' as Nav"], '__component__').includes('variable.other.readwrite.ts'));
+    assert.ok(!bareScopeAt(["@use __component__ + 'nav' as Nav"], '__component__').includes('variable.language.saola'));
+
+    console.log('highlighting: @app alias scoped distinctly in @import, stays string elsewhere');
 }
 
 main().catch(error => {

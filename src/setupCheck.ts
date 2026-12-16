@@ -36,7 +36,7 @@ export const CLOSURE_NAMES: Record<string, string> = {
   View: 'any', ViewController: 'any', app: 'any', Application: 'any',
 };
 
-const DECLARATION = /^[ \t]*@(props|vars|states?|let|const|computed|assets?|importView|useState|middleware)\s*\(/gm;
+const DECLARATION = /^[ \t]*@(props?|vars?|states?|let|const|computed|assets?|importView|useState|middleware|use|import)\s*\(/gm;
 
 /** Literal/comment spans must stay opaque when recognizing setup declarations. */
 export function setupLiteralRanges(source: string): Array<{start: number; end: number}> {
@@ -157,7 +157,7 @@ function outsideRegion(masked: string): string {
 
 export interface BareExpansion { text: string; toOriginal(offset: number): number }
 
-const BARE_NAME = /^([ \t]*)@(var|vars|state|states|props|const|let|computed|asset|assets|use|import)(?=[ \t{[])[ \t]*/;
+const BARE_NAME = /^([ \t]*)@(var|vars|state|states|prop|props|const|let|computed|asset|assets|use|import)(?=[ \t{[])[ \t]*/;
 
 /**
  * Khai báo không ngoặc của compiler Rust (`@state n: number = 0`, `@props { a: string = 'x' }`, `@const [a, b] = useState(0), c = 1;`)
@@ -180,9 +180,9 @@ export function expandBare(source: string): BareExpansion {
     const tailAt = body.search(/\s*\/\/[^\n]*$/);
     let core = tailAt >= 0 ? body.slice(0, tailAt) : body;
     core = core.replace(/;\s*$/, '').trimEnd();
-    const name = m[2] === 'var' ? 'vars' : m[2];
+    const name = m[2] === 'var' ? 'vars' : m[2] === 'prop' ? 'props' : m[2];
     const t = core.trim();
-    if (['props', 'states', 'vars', 'var'].includes(m[2]) && t.startsWith('{') && t.endsWith('}') && /[^=!<>]=(?![=>])/.test(t)) {
+    if (['prop', 'props', 'states', 'vars', 'var'].includes(m[2]) && t.startsWith('{') && t.endsWith('}') && /[^=!<>]=(?![=>])/.test(t)) {
       core = t.slice(1, -1).replace(/,\s*$/, '');
     }
     const at = starts[i] + m[1].length;
@@ -245,6 +245,28 @@ export function buildVirtual(source: string): Builder {
   const outside = stripAuth(outsideRegion(masked));
   const body = stripAuth(block.body);
   const b = new Builder();
+  const isModuleImport = (trimmed: string) =>
+    /\bfrom\s+['"`]/.test(trimmed) || /^['"`][^'"`]+['"`]\s*;?$/.test(trimmed);
+
+  // Hoist ES/TS @import ... from '...' statements to module top before declares/vars.
+  (() => {
+    const ranges = setupLiteralRanges(outside);
+    DECLARATION.lastIndex = 0;
+    for (let m = DECLARATION.exec(outside); m; m = DECLARATION.exec(outside)) {
+      const at = m.index + m[0].indexOf('@');
+      if (ranges.some(range => at >= range.start && at < range.end)) continue;
+      if (m[1] !== 'import') continue;
+      const open = m.index + m[0].length - 1;
+      const end = closeParen(outside, open);
+      if (end < 0) break;
+      const innerStart = open + 1;
+      const inner = outside.slice(innerStart, end - 1);
+      if (isModuleImport(inner.trim())) {
+        b.gen('import ').copy(inner, innerStart).gen(';\n');
+      }
+    }
+  })();
+
   if (usesAuth) b.gen('declare let __auth__: any; declare function set__auth__(value: any): void;\n');
   for (const [name, type] of Object.entries(CLOSURE_NAMES)) { b.gen(`declare const ${name}: ${type};\n`); }
   const anyNames = new Set<string>();
@@ -268,12 +290,17 @@ export function buildVirtual(source: string): Builder {
       const trimmed = inner.trim();
       if (kind === 'middleware') {
         // Static navigation metadata does not introduce a setup binding.
-      } else if (kind === 'importView') {
+      } else if (kind === 'import') {
+        if (!isModuleImport(trimmed)) {
+          const alias = /\bas\s+([A-Za-z_]\w*)\s*$/.exec(trimmed);
+          if (alias) { anyNames.add(alias[1]); }
+        }
+      } else if (kind === 'importView' || kind === 'use') {
         const alias = /\bas\s+([A-Za-z_]\w*)\s*$/.exec(trimmed);
         if (alias) { anyNames.add(alias[1]); }
       } else if (kind === 'useState' || kind === 'assets') {
         names(inner).forEach(n => anyNames.add(n));
-      } else if (trimmed.startsWith('{') && (kind === 'props' || kind === 'vars' || kind === 'state' || kind === 'states')) {
+      } else if (trimmed.startsWith('{') && (kind === 'prop' || kind === 'props' || kind === 'var' || kind === 'vars' || kind === 'state' || kind === 'states')) {
         // `{a = 1, b}` — TS binding pattern, copied as is. `{a: 1}` is not: names only.
         const colon = objectTypeColon(inner);
         const defaults = colon < 0 ? inner : inner.slice(0, colon);
@@ -349,7 +376,40 @@ export function checkSetup(original: string): SetupDiagnostic[] {
     }
     out.push({ start, length: d.length || 1, message, code: d.code });
   }
-  return [...out, ...reservedNames(source, expanded)];
+  return [...out, ...reservedNames(source, expanded), ...checkViewType(original)];
+}
+
+const VIEWTYPE_CONSTANTS = /^(?:PAGE|LAYOUT|COMPONENT|VIEW|TEMPLATE)$/;
+
+function checkViewType(original: string): SetupDiagnostic[] {
+  const out: SetupDiagnostic[] = [];
+  const outside = outsideRegion(maskComments(original));
+  const lines = outside.split('\n');
+  let offset = 0;
+  for (const line of lines) {
+    const m = /^([ \t]*)(@(?:viewtype|viewType))\b(.*)$/.exec(line);
+    if (m) {
+      const rest = m[3].replace(/\/\/.*$/, '').trim();
+      let rawArg = rest;
+      if (rest.startsWith('(') && rest.endsWith(')')) {
+        rawArg = rest.slice(1, -1).trim();
+      }
+      const isQuoted = (/^'[^'\n]+'$/.test(rawArg) || /^"[^"\n]+"$/.test(rawArg));
+      const isConst = VIEWTYPE_CONSTANTS.test(rawArg);
+      if (!isQuoted && !isConst) {
+        const at = offset + m[1].length;
+        const len = Math.max(m[2].length, line.trimEnd().length - m[1].length);
+        out.push({
+          start: at,
+          length: len,
+          code: 9002,
+          message: "@viewtype value must be a quoted string ('page' | 'layout' | 'component') or uppercase constant (PAGE | LAYOUT | COMPONENT)."
+        });
+      }
+    }
+    offset += line.length + 1;
+  }
+  return out;
 }
 
 /** Tên compiler giữ cho mã sinh ra (cùng luật với `view/decl_lint.rs`): mọi tên bắt đầu bằng `__` và các hàm khung view. */
@@ -363,7 +423,7 @@ function reservedNames(source: string, expanded: BareExpansion): SetupDiagnostic
   DECLARATION.lastIndex = 0;
   for (let m = DECLARATION.exec(masked); m; m = DECLARATION.exec(masked)) {
     const at = m.index + m[0].indexOf('@');
-    if (ranges.some(r => at >= r.start && at < r.end) || /^(importView|middleware)$/.test(m[1])) { continue; }
+    if (ranges.some(r => at >= r.start && at < r.end) || /^(importView|import|use|middleware)$/.test(m[1])) { continue; }
     const open = m.index + m[0].length - 1;
     const end = closeParen(masked, open);
     if (end < 0) { break; }
@@ -397,7 +457,7 @@ const TEMPLATE_GLOBALS = [
   'loop', 'slot', 'errors', 'attributes', 'message', 'request', 'auth', 'session', 'user', 'app', 'config',
 ];
 
-const TEMPLATE_DECLARATIONS = /^(props|vars|states?|let|const|computed|assets?|useState|import|importView)$/;
+const TEMPLATE_DECLARATIONS = /^(props?|vars?|states?|let|const|computed|assets?|useState|import|importView|use)$/;
 
 /** Every name a template can reference from the view scope (compiled closure + declarations + setup). */
 export function viewScope(source: string): Set<string> {
@@ -417,7 +477,7 @@ export function viewScope(source: string): Set<string> {
     else if (ts.isImportDeclaration(st) && st.importClause) {
       bind(st.importClause.name);
       const nb = st.importClause.namedBindings;
-      if (nb) { ts.isNamespaceImport(nb) ? bind(nb.name) : nb.elements.forEach(e => bind(e.name)); }
+      if (nb) { if (ts.isNamespaceImport(nb)) { bind(nb.name); } else { nb.elements.forEach(e => bind(e.name)); } }
     } else if (ts.isExportAssignment(st) && ts.isObjectLiteralExpression(st.expression)) {
       // legacy `export default { method() {} }` — methods are reachable from the template
       st.expression.properties.forEach(p => bind(p.name));

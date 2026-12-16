@@ -1,5 +1,11 @@
 import * as vscode from 'vscode';
-import { ALIAS_DIRS, splitViewPath, pickBestCandidate } from './viewPath';
+import { ALIAS_DIRS, collectViewImports, splitViewPath, pickBestCandidate } from './viewPath';
+import {
+  collectJsImports,
+  findExportLocation,
+  parseJsImportLine,
+  resolveModuleFile,
+} from './modulePath';
 
 // =============================================
 // Go to Definition for .sao view paths
@@ -9,7 +15,7 @@ import { ALIAS_DIRS, splitViewPath, pickBestCandidate } from './viewPath';
 // (config-driven), so we match by trailing path segments instead of trying to
 // mirror that config here.
 
-const VIEW_DIRECTIVE = /@(extends|include|includeIf|includeWhen|includeUnless|includeFirst|importView|import|each|component)\b/;
+const VIEW_DIRECTIVE = /@(extends|include|includeIf|includeWhen|includeUnless|includeFirst|importView|import|use|each|component)\b/;
 
 /** The quoted string literal containing `character`, if any. */
 function _stringAt(line: string, character: number): { value: string; start: number; end: number } | undefined {
@@ -63,16 +69,12 @@ function _tagAt(line: string, character: number): string | undefined {
   return undefined;
 }
 
-/** Resolves a component tag through the file's @import lines. */
+/** Resolves a component tag through the file's @use / @import lines. */
 function _importForTag(text: string, tag: string): { path: string; alias: string } | undefined {
-  const re = /@import(?:View)?\s*\(\s*(?:(__\w+__)\s*\+\s*)?['"]([^'"]+)['"]\s*(?:as\s+([\w:.-]+))?\s*\)/g;
-  let m: RegExpExecArray | null;
   const normalizedTag = _normalizeTag(tag);
-  while ((m = re.exec(text)) !== null) {
-    const [, alias, path, as] = m;
-    const exported = as ?? path.split(/[./]/).pop()!;
-    if (_normalizeTag(exported) === normalizedTag) {
-      return { path, alias: ALIAS_DIRS[alias ?? ''] ?? '' };
+  for (const item of collectViewImports(text)) {
+    if (_normalizeTag(item.name) === normalizedTag) {
+      return { path: item.path, alias: item.alias };
     }
   }
   return undefined;
@@ -82,18 +84,79 @@ export class SaoDefinitionProvider implements vscode.DefinitionProvider {
   async provideDefinition(
     document: vscode.TextDocument,
     position: vscode.Position
-  ): Promise<vscode.Definition | undefined> {
+  ): Promise<vscode.Definition | vscode.DefinitionLink[] | undefined> {
     const line = document.lineAt(position.line).text;
 
-    // 1. Cursor inside a quoted path of a view directive
+    // 1. Cursor inside a JS/TS module specifier on @import ... from '...' or import ... from '...'
+    const jsImport = parseJsImportLine(line);
+    if (jsImport && position.character >= jsImport.start && position.character <= jsImport.end) {
+      const targetFile = resolveModuleFile(jsImport.specifier, document.uri.fsPath);
+      if (targetFile) {
+        const originSelectionRange = new vscode.Range(
+          position.line,
+          jsImport.start,
+          position.line,
+          jsImport.end
+        );
+        return [{
+          originSelectionRange,
+          targetUri: vscode.Uri.file(targetFile),
+          targetRange: new vscode.Range(0, 0, 0, 0),
+        }];
+      }
+    }
+
+    // 2. Cursor inside a quoted path of a view directive
     const literal = _stringAt(line, position.character);
     if (literal && VIEW_DIRECTIVE.test(line)) {
       const target = await _findView(literal.value, _aliasHint(line, literal.start - 1));
-      if (target) { return new vscode.Location(target, new vscode.Position(0, 0)); }
+      if (target) {
+        return [{
+          originSelectionRange: new vscode.Range(position.line, literal.start, position.line, literal.end),
+          targetUri: target,
+          targetRange: new vscode.Range(0, 0, 0, 0),
+        }];
+      }
       return undefined;
     }
 
-    // 2. Cursor on a component tag → follow its @import
+    // 3. Cursor on a symbol name declared on an import line or referenced in the file
+    const wordRange = document.getWordRangeAtPosition(position, /[A-Za-z_$][\w$]*/);
+    if (wordRange) {
+      const word = document.getText(wordRange);
+      const imports = collectJsImports(document.getText());
+      // Exact hit on the import line first (prefer matching exported symbol if aliased)
+      const onSameLine = imports.find(imp => imp.lineIndex === position.line);
+      if (onSameLine) {
+        const sym = onSameLine.symbols.find(
+          s => position.character >= s.start && position.character <= s.end
+        );
+        if (sym) {
+          const targetFile = resolveModuleFile(onSameLine.specifier, document.uri.fsPath);
+          if (targetFile) {
+            const loc = findExportLocation(targetFile, sym.exported);
+            const targetPos = new vscode.Position(loc.line, loc.character);
+            return [{
+              originSelectionRange: new vscode.Range(position.line, sym.start, position.line, sym.end),
+              targetUri: vscode.Uri.file(targetFile),
+              targetRange: new vscode.Range(targetPos, targetPos),
+            }];
+          }
+        }
+      }
+
+      // Reference in <script setup> or template -> jump to exported definition in module
+      for (const imp of imports) {
+        const sym = imp.symbols.find(s => s.local === word);
+        if (!sym) { continue; }
+        const targetFile = resolveModuleFile(imp.specifier, document.uri.fsPath);
+        if (!targetFile) { continue; }
+        const loc = findExportLocation(targetFile, sym.exported);
+        return new vscode.Location(vscode.Uri.file(targetFile), new vscode.Position(loc.line, loc.character));
+      }
+    }
+
+    // 4. Cursor on a component tag → follow its @use / @import
     const tag = _tagAt(line, position.character);
     if (tag) {
       const imported = _importForTag(document.getText(), tag);
@@ -104,5 +167,20 @@ export class SaoDefinitionProvider implements vscode.DefinitionProvider {
     }
 
     return undefined;
+  }
+}
+
+export class SaoDocumentLinkProvider implements vscode.DocumentLinkProvider {
+  provideDocumentLinks(document: vscode.TextDocument): vscode.DocumentLink[] {
+    const links: vscode.DocumentLink[] = [];
+    for (const imp of collectJsImports(document.getText())) {
+      const targetFile = resolveModuleFile(imp.specifier, document.uri.fsPath);
+      if (!targetFile) { continue; }
+      const range = new vscode.Range(imp.lineIndex, imp.start, imp.lineIndex, imp.end);
+      const link = new vscode.DocumentLink(range, vscode.Uri.file(targetFile));
+      link.tooltip = vscode.workspace.asRelativePath(targetFile, false);
+      links.push(link);
+    }
+    return links;
   }
 }

@@ -13,9 +13,13 @@ function functions(file, names, scope = {}) {
     return new Function(...Object.keys(scope), `${body}; return {${names.join(',')}};`)(...Object.values(scope));
 }
 
-const { _collectImportedComponents, _collectSetupFunctions } = functions('./out/extension.js', ['_collectImportedComponents', '_collectSetupFunctions']);
+const { _collectImportedComponents, _collectSetupFunctions } = functions('./out/extension.js', ['_collectImportedComponents', '_collectSetupFunctions'], { viewPath_1: require('./out/viewPath.js') });
 assert.deepEqual(_collectImportedComponents("<script setup>\n@importView(__component__ + 'statcard' as Card)\n</script>"), [{ name: 'Card', original: 'statcard' }]);
 assert.deepEqual(_collectImportedComponents("@import('web.card' as Card)"), [{ name: 'Card', original: 'web.card' }]);
+assert.deepEqual(_collectImportedComponents("@use(__module__ + 'roster.item' as RosterItem)\n@use __base__ + 'test-demo' as TestDemo"), [
+    { name: 'RosterItem', original: 'roster.item' },
+    { name: 'TestDemo', original: 'test-demo' },
+]);
 assert.deepEqual(_collectSetupFunctions('<script setup lang="ts">\nfunction increment(step: number): number { return step + 1 }\nconst reset = () => 0\n</script>'), [
     { name: 'increment', params: 'step: number' },
     { name: 'reset', params: '' },
@@ -25,6 +29,8 @@ assert.deepEqual(_collectSetupFunctions('<script lang="ts">\nfunction ignored() 
 const { _importForTag } = functions('./out/navigation.js', ['_normalizeTag', '_importForTag'], { viewPath_1: require('./out/viewPath.js') });
 assert.equal(_importForTag("@importView('web.card' as Card)", 'Card').path, 'web.card');
 assert.equal(_importForTag("@import('web.card' as Card)", 'Card').path, 'web.card');
+assert.equal(_importForTag("@use(__module__ + 'roster.item' as RosterItem)", 'RosterItem').path, 'roster.item');
+assert.equal(_importForTag("@use __base__ + 'test-demo' as TestDemo", 'TestDemo').path, 'test-demo');
 
 const grammar = JSON.parse(fs.readFileSync('./syntaxes/sao.tmLanguage.json', 'utf8'));
 const script = new RegExp(grammar.repository['setup-script'].begin);

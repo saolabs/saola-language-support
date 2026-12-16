@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "scopeName": "text.html.saola.injection",
-  "injectionSelector": "L:meta.tag -comment.block.blade, L:string.quoted -comment.block.blade",
+  "injectionSelector": "L:meta.tag -string -comment.block.blade",
   "patterns": [
     {
       "comment": "Blade comment {{-- --}}",

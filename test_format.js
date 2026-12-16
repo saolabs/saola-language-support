@@ -33,12 +33,12 @@ const vscode = {
       if (triggers.includes('@') && !triggers.includes('<')) directiveProviders.set(id, provider);
       return disposable();
     },
-    registerDefinitionProvider: disposable, registerHoverProvider: disposable,
+    registerDefinitionProvider: disposable, registerHoverProvider: disposable, registerCodeActionsProvider: disposable,
     createDiagnosticCollection: () => ({ ...disposable(), delete() {} }),
   },
   window: { onDidChangeActiveTextEditor: disposable },
   commands: { registerCommand: disposable }, ConfigurationTarget: { Global: 1 },
-  CompletionItemKind: {},
+  CompletionItemKind: {}, CodeActionKind: { QuickFix: 'quickfix' },
 };
 const origLoad = Module._load;
 Module._load = function(request) {

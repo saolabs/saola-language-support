@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { ALIAS_DIRS, collectViewImports, splitViewPath, pickBestCandidate } from './viewPath';
+import { ALIAS_DIRS, collectViewImports, splitViewPath, pickBestCandidate, ViewImport } from './viewPath';
+import { importForTag, openTagAt, resolveComponent } from './components';
 import {
   collectJsImports,
   findExportLocation,
@@ -29,10 +30,9 @@ function _stringAt(line: string, character: number): { value: string; start: num
   return undefined;
 }
 
-/** Directory hint from a `__alias__ +` prefix sitting before the string. */
-function _aliasHint(line: string, before: number): string {
-  const m = line.substring(0, before).match(/(__\w+__)\s*\+\s*$/);
-  return m ? (ALIAS_DIRS[m[1]] ?? '') : '';
+/** The `__alias__` of a `__alias__ +` prefix sitting before the string. */
+function _aliasKey(line: string, before: number): string {
+  return line.substring(0, before).match(/(__\w+__)\s*\+\s*$/)?.[1] ?? '';
 }
 
 /**
@@ -41,7 +41,12 @@ function _aliasHint(line: string, before: number): string {
  * the requested path, so 'web.modules.demo.card' still finds
  * resources/saola/web/views/modules/demo/card.sao.
  */
-async function _findView(viewPath: string, aliasDir: string): Promise<vscode.Uri | undefined> {
+async function _findView(viewPath: string, aliasDir: string, aliasKey = '', fromFile = ''): Promise<vscode.Uri | undefined> {
+  if (fromFile) {
+    const file = resolveComponent({ aliasKey, path: viewPath }, fromFile)?.file;
+    if (file) { return vscode.Uri.file(file); }
+  }
+  if (viewPath.includes('::')) { return undefined; }
   const { dirs, name } = splitViewPath(viewPath);
   if (!name) { return undefined; }
 
@@ -70,14 +75,23 @@ function _tagAt(line: string, character: number): string | undefined {
 }
 
 /** Resolves a component tag through the file's @use / @import lines. */
-function _importForTag(text: string, tag: string): { path: string; alias: string } | undefined {
+function _importForTag(text: string, tag: string): ViewImport | undefined {
   const normalizedTag = _normalizeTag(tag);
-  for (const item of collectViewImports(text)) {
-    if (_normalizeTag(item.name) === normalizedTag) {
-      return { path: item.path, alias: item.alias };
-    }
-  }
-  return undefined;
+  return collectViewImports(text).find(item => _normalizeTag(item.name) === normalizedTag);
+}
+
+/** Attribute name under the cursor on a component's start tag, with the component and the matching prop. */
+export function componentAttributeAt(document: vscode.TextDocument, position: vscode.Position, imports: ViewImport[] = collectViewImports(document.getText())) {
+  const range = document.getWordRangeAtPosition(position, /[A-Za-z_][\w-]*/);
+  if (!range) { return undefined; }
+  const before = document.lineAt(range.start.line).text.charAt(range.start.character - 1);
+  if (!/[\s:]/.test(before)) { return undefined; }
+  const tag = openTagAt(document.getText(), document.offsetAt(range.start));
+  const imp = tag && importForTag(imports, tag.tag);
+  const component = imp && resolveComponent(imp, document.uri.fsPath);
+  if (!component || !tag) { return undefined; }
+  const name = document.getText(range);
+  return { tag: tag.tag, range, component, prop: component.props.find(p => p.name === name) };
 }
 
 export class SaoDefinitionProvider implements vscode.DefinitionProvider {
@@ -109,7 +123,8 @@ export class SaoDefinitionProvider implements vscode.DefinitionProvider {
     // 2. Cursor inside a quoted path of a view directive
     const literal = _stringAt(line, position.character);
     if (literal && VIEW_DIRECTIVE.test(line)) {
-      const target = await _findView(literal.value, _aliasHint(line, literal.start - 1));
+      const key = _aliasKey(line, literal.start - 1);
+      const target = await _findView(literal.value, ALIAS_DIRS[key] ?? '', key, document.uri.fsPath);
       if (target) {
         return [{
           originSelectionRange: new vscode.Range(position.line, literal.start, position.line, literal.end),
@@ -118,6 +133,37 @@ export class SaoDefinitionProvider implements vscode.DefinitionProvider {
         }];
       }
       return undefined;
+    }
+
+    // 2b. Cursor on a name in a view/library import line (`as ProjectCard`, `saolaui::{ Stack }`)
+    const text = document.getText();
+    const offset = document.offsetAt(position);
+    const imports = collectViewImports(text);
+    const onImport = imports.find(i =>
+      (offset >= i.nameOffset && offset <= i.nameOffset + i.name.length) ||
+      (offset >= i.pathOffset && offset <= i.pathOffset + i.pathLength));
+    if (onImport) {
+      const target = await _findView(onImport.path, onImport.alias, onImport.aliasKey, document.uri.fsPath);
+      if (!target) { return undefined; }
+      const start = offset >= onImport.nameOffset && offset <= onImport.nameOffset + onImport.name.length ? onImport.nameOffset : onImport.pathOffset;
+      const len = start === onImport.nameOffset ? onImport.name.length : onImport.pathLength;
+      return [{
+        originSelectionRange: new vscode.Range(document.positionAt(start), document.positionAt(start + len)),
+        targetUri: target,
+        targetRange: new vscode.Range(0, 0, 0, 0),
+      }];
+    }
+
+    // 2c. Attribute of a component tag → its @props declaration
+    const attr = componentAttributeAt(document, position, imports);
+    if (attr?.prop && attr.component.file && attr.prop.offset >= 0) {
+      const targetDoc = await vscode.workspace.openTextDocument(attr.component.file);
+      const at = targetDoc.positionAt(attr.prop.offset);
+      return [{
+        originSelectionRange: attr.range,
+        targetUri: targetDoc.uri,
+        targetRange: new vscode.Range(at, at.translate(0, attr.prop.name.length)),
+      }];
     }
 
     // 3. Cursor on a symbol name declared on an import line or referenced in the file
@@ -159,9 +205,9 @@ export class SaoDefinitionProvider implements vscode.DefinitionProvider {
     // 4. Cursor on a component tag → follow its @use / @import
     const tag = _tagAt(line, position.character);
     if (tag) {
-      const imported = _importForTag(document.getText(), tag);
+      const imported = _importForTag(text, tag);
       if (imported) {
-        const target = await _findView(imported.path, imported.alias);
+        const target = await _findView(imported.path, imported.alias, imported.aliasKey, document.uri.fsPath);
         if (target) { return new vscode.Location(target, new vscode.Position(0, 0)); }
       }
     }

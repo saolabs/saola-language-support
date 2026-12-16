@@ -51,7 +51,7 @@ const imported = collectViewImports(`
 @import(__template__ + 'cards.hero' as HeroCard)
 @importView(__component__ + 'old-pill' as OldPill)
 `);
-assert.deepStrictEqual(imported, [
+assert.deepStrictEqual(imported.map(({ alias, path, name }) => ({ alias, path, name })), [
   { alias: 'modules', path: 'roster.item', name: 'RosterItem' },
   { alias: '', path: 'test-demo', name: 'TestDemo' },
   { alias: 'components', path: 'badge', name: 'badge' },

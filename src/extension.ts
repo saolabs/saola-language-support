@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { SaoFormatter } from './formatters/saoFormatter';
 import { onEnterIndent } from './formatters/templateFormat';
-import { SaoDefinitionProvider, SaoDocumentLinkProvider } from './navigation';
+import { SaoDefinitionProvider, SaoDocumentLinkProvider, componentAttributeAt } from './navigation';
+import { checkComponentUsages, componentMarkdown, importCandidates, importForTag, openTagAt, propMarkdown, resolveComponent, unimportedTags } from './components';
 import { collectViewImports } from './viewPath';
 import { checkSetup, checkTemplate, CLOSURE_NAMES, expandBare } from './setupCheck';
 import { doComplete, VSCodeEmmetConfig } from '@vscode/emmet-helper';
@@ -475,6 +476,9 @@ const COMMON_BINDING_ATTRS: { label: string; detail: string; insertText: string 
   { label: ':height', detail: 'Dynamic height binding', insertText: ':height="${1:height}"' },
 ];
 
+/** Bindings Saola itself handles on any tag, components included. */
+const SAOLA_BINDINGS = new Set([':key', ':class', ':style']);
+
 const SPECIAL_DYNAMIC_TAGS: { label: string; detail: string; insertText: string }[] = [
   { label: '<:template>', detail: 'Saola template root / fragment wrapper', insertText: '<:template>\n\t$0\n</:template>' },
   { label: '<:slot>', detail: 'Saola named slot content', insertText: '<:slot name="${1:name}">\n\t$0\n</:slot>' },
@@ -682,8 +686,13 @@ class SaoAttributeAndTagCompletionProvider implements vscode.CompletionItemProvi
       const lastColonIndex = beforeCursor.lastIndexOf(':');
       const isAfterColon = lastColonIndex >= 0 && lastColonIndex >= beforeCursor.lastIndexOf(' ');
 
+      // On a component tag its props come from the component provider; keep only Saola's own bindings here.
+      const openTag = openTagAt(docText, document.offsetAt(position));
+      const onComponent = !!openTag && !!importForTag(collectViewImports(docText), openTag.tag);
+
       // Common binding attributes
       for (const attr of COMMON_BINDING_ATTRS) {
+        if (onComponent && !SAOLA_BINDINGS.has(attr.label)) { continue; }
         const item = new vscode.CompletionItem(attr.label, vscode.CompletionItemKind.Property);
         item.detail = attr.detail;
         item.insertText = new vscode.SnippetString(
@@ -693,7 +702,7 @@ class SaoAttributeAndTagCompletionProvider implements vscode.CompletionItemProvi
       }
 
       // Dynamic binding attributes generated from declared variables/states
-      for (const v of declaredVars) {
+      for (const v of onComponent ? [] : declaredVars) {
         if (_IMPLICIT_VARS.has(v) && !['user', 'users', 'items', 'item', 'errors'].includes(v)) {
           continue;
         }
@@ -1373,8 +1382,152 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   // ── Hover documentation for directives & binding attributes ───────────────
+  // ── Components: hover on tag / @use name / attribute, prop-name completion ──
+  const componentHover = (document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined => {
+    const text = document.getText();
+    const offset = document.offsetAt(position);
+    const imports = collectViewImports(text);
+    const show = (name: string, imp: typeof imports[number], range: vscode.Range) => {
+      const c = resolveComponent(imp, document.uri.fsPath);
+      if (!c) { return undefined; }
+      const rel = c.file ? vscode.workspace.asRelativePath(c.file, false) : undefined;
+      const md = new vscode.MarkdownString(componentMarkdown(name, c, rel));
+      if (c.file) { md.appendMarkdown(`\n\n[Mở tệp](${vscode.Uri.file(c.file).toString()})`); }
+      return new vscode.Hover(md, range);
+    };
+    const onImport = imports.find(i => offset >= i.nameOffset && offset <= i.nameOffset + i.name.length);
+    if (onImport) {
+      return show(onImport.name, onImport, new vscode.Range(document.positionAt(onImport.nameOffset), document.positionAt(onImport.nameOffset + onImport.name.length)));
+    }
+    const tagRange = document.getWordRangeAtPosition(position, /[A-Za-z][\w.:-]*/);
+    if (tagRange && /<\/?$/.test(document.lineAt(tagRange.start.line).text.slice(0, tagRange.start.character))) {
+      const name = document.getText(tagRange);
+      const imp = importForTag(imports, name);
+      return imp ? show(name, imp, tagRange) : undefined;
+    }
+    const attr = componentAttributeAt(document, position, imports);
+    if (attr?.prop) { return new vscode.Hover(new vscode.MarkdownString(propMarkdown(attr.tag, attr.prop)), attr.range); }
+    return undefined;
+  };
+
+  const propCompletion: vscode.CompletionItemProvider = {
+    provideCompletionItems(document, position) {
+      const before = document.lineAt(position).text.slice(0, position.character);
+      const inValue = /(?:^|\s)([A-Za-z_][\w-]*)=(["'])([^"']*)$/.exec(before);
+      if (inValue) {
+        const text = document.getText();
+        const tag = openTagAt(text, document.offsetAt(position));
+        const imp = tag && importForTag(collectViewImports(text), tag.tag);
+        const prop = imp && resolveComponent(imp, document.uri.fsPath)?.props.find(p => p.name === inValue[1]);
+        if (!prop?.values?.length) { return undefined; }
+        const range = new vscode.Range(position.translate(0, -inValue[3].length), position);
+        return prop.values.map((v, i) => {
+          const item = new vscode.CompletionItem(v, vscode.CompletionItemKind.EnumMember);
+          item.detail = `${tag!.tag}.${prop.name}${prop.default === `'${v}'` || prop.default === JSON.stringify(v) ? ' (mặc định)' : ''}`;
+          item.range = range;
+          item.sortText = String(i).padStart(3, '0');
+          return item;
+        });
+      }
+      const prefix = before.match(/[:@#]?[\w-]*$/)![0];
+      if (prefix.startsWith('@') || prefix.startsWith('#')) { return undefined; }
+      const text = document.getText();
+      const tag = openTagAt(text, document.offsetAt(position));
+      const imp = tag && importForTag(collectViewImports(text), tag.tag);
+      const c = imp && resolveComponent(imp, document.uri.fsPath);
+      if (!c || !tag) { return undefined; }
+      const bound = prefix.startsWith(':');
+      const range = new vscode.Range(position.translate(0, -(prefix.length - (bound ? 1 : 0))), position);
+      const layout = (c.library?.layout ?? []).filter(n => !tag.attributes.includes(n)).map(n => {
+        const item = new vscode.CompletionItem({ label: n, description: 'bố cục' }, vscode.CompletionItemKind.Property);
+        item.insertText = new vscode.SnippetString(`${n}="$1"`);
+        item.range = range;
+        item.sortText = `2${n}`;
+        return item;
+      });
+      return c.props
+        .filter(p => p.name === prefix.replace(/^:/, '') || !tag.attributes.includes(p.name))
+        .map((p, i) => {
+          const item = new vscode.CompletionItem({ label: p.name, description: p.type ?? (p.values ? 'enum' : '') }, vscode.CompletionItemKind.Property);
+          item.detail = `${tag.tag} — ${p.required ? 'bắt buộc' : `mặc định ${p.default ?? 'undefined'}`}`;
+          item.documentation = new vscode.MarkdownString(propMarkdown(tag.tag, p));
+          item.insertText = new vscode.SnippetString(p.values?.length && !bound
+            ? `${p.name}="\${1|${p.values.map(v => v.replace(/[,|}]/g, '\\$&')).join(',')}|}"`
+            : `${p.name}="$1"`);
+          item.range = range;
+          item.sortText = `0${p.required ? 0 : 1}${String(i).padStart(3, '0')}`;
+          return item;
+        }).concat(layout);
+    },
+  };
+  context.subscriptions.push(
+    vscode.languages.registerCompletionItemProvider('sao', propCompletion, ' ', ':', '"', "'"),
+    vscode.languages.registerCompletionItemProvider('saola', propCompletion, ' ', ':', '"', "'"),
+  );
+
+  const componentDiagnostics = vscode.languages.createDiagnosticCollection('sao-components');
+  const checkComponents = (doc: vscode.TextDocument) => {
+    if (!['sao', 'saola'].includes(doc.languageId) || doc.uri.scheme !== 'file') { return; }
+    const text = doc.getText();
+    const range = (a: number, b: number) => new vscode.Range(doc.positionAt(a), doc.positionAt(b));
+    const list = checkComponentUsages(text, doc.uri.fsPath).map(p => {
+      const d = new vscode.Diagnostic(range(p.start, p.end), p.message, p.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+      d.source = 'saola';
+      return d;
+    });
+    for (const u of unimportedTags(text)) {
+      if (!importCandidates(text, u.name, doc.uri.fsPath).length) { continue; } // nothing to offer: stay silent
+      const d = new vscode.Diagnostic(range(u.start, u.end), `<${u.name}> chưa được nạp bằng @use`, vscode.DiagnosticSeverity.Warning);
+      d.source = 'saola';
+      d.code = 'sao-unimported';
+      list.push(d);
+    }
+    componentDiagnostics.set(doc.uri, list);
+  };
+  const componentTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  vscode.workspace.textDocuments.forEach(checkComponents);
+  context.subscriptions.push(
+    componentDiagnostics,
+    vscode.workspace.onDidOpenTextDocument(checkComponents),
+    vscode.workspace.onDidChangeTextDocument(e => {
+      const key = e.document.uri.toString();
+      clearTimeout(componentTimers.get(key));
+      componentTimers.set(key, setTimeout(() => checkComponents(e.document), 400));
+    }),
+    vscode.workspace.onDidCloseTextDocument(doc => componentDiagnostics.delete(doc.uri)),
+  );
+
+  const importFix: vscode.CodeActionProvider = {
+    provideCodeActions(document, _range, ctx) {
+      const actions: vscode.CodeAction[] = [];
+      for (const d of ctx.diagnostics.filter(x => x.code === 'sao-unimported')) {
+        const tag = document.getText(d.range);
+        for (const c of importCandidates(document.getText(), tag, document.uri.fsPath)) {
+          const action = new vscode.CodeAction(`Thêm ${c.label}`, vscode.CodeActionKind.QuickFix);
+          action.edit = new vscode.WorkspaceEdit();
+          if (c.edit.replace) {
+            action.edit.replace(document.uri, document.lineAt(c.edit.line).range, c.edit.text);
+          } else {
+            action.edit.insert(document.uri, new vscode.Position(c.edit.line, 0), c.edit.text + '\n');
+          }
+          action.diagnostics = [d];
+          action.isPreferred = actions.length === 0;
+          actions.push(action);
+        }
+      }
+      return actions;
+    },
+  };
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider('sao', importFix, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
+    vscode.languages.registerCodeActionsProvider('saola', importFix, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
+  );
+
   const hoverProvider: vscode.HoverProvider = {
     provideHover(document, position) {
+      const component = componentHover(document, position);
+      if (component) { return component; }
+
       // 1. Directive hover
       const dirRange = document.getWordRangeAtPosition(position, /@[a-zA-Z0-9_.-]+/);
       if (dirRange) {

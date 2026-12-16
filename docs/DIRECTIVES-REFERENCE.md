@@ -289,6 +289,8 @@ Chỉ áp dụng cho dự án dùng `saola-compiler` (Rust); chuẩn đầy đ�
 
 `@var` là bí danh của `@vars`. Dạng có ngoặc vẫn chạy như cũ.
 
+Dữ liệu vào dùng `@props` (bí danh `@prop`) cho mọi view, nhất là component; `@vars` cho cùng đầu ra, chỉ giữ ở view cũ. Mọi khai báo (`@import`, `@use`, `@props`, `@state`/`@computed`, `@const`/`@let`, `@asset`) đặt ở đầu file, ngoài `<script>`; `<script setup>` chỉ chứa hàm và lifecycle, không `import`.
+
 ### `@import` — Import Component
 ```saola
 @import(__template__ + 'card' as Card)
